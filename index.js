@@ -62,6 +62,7 @@ function injectModalHTML() {
                 <h3><i class="fa-solid fa-book-bookmark"></i> Lore Library</h3>
                 <div class="rpg-lb-spacer"></div>
                 <div class="rpg-lb-toggle" data-type="master" title="Master Toggle (Global): Toggle all lorebooks globally across ALL chats and characters."></div>
+                <button type="button" class="rpg-lb-ai-settings" title="AI Prompt Settings: edit the prompts and XML templates used for AI generation"><i class="fa-solid fa-gear"></i></button>
                 <button type="button" class="rpg-lb-fullscreen" title="Toggle fullscreen view"><i class="fa-solid fa-maximize"></i></button>
                 <button type="button" class="rpg-lb-lock" title="Lock modal (prevent accidental close)"><i class="fa-solid fa-lock-open"></i></button>
                 <button type="button" class="rpg-lb-close" id="rpg-lorebook-close">&times;</button>
@@ -98,6 +99,10 @@ function interceptNativeWIButton() {
     console.warn("[Lore Library] Binding capture-phase interceptor to click and touch events.");
     
     const triggerHandler = function (e) {
+        // Never intercept clicks inside the extension's own windows (their
+        // buttons/tooltips may legitimately mention "World Info").
+        if (e.target.closest && e.target.closest('.rpg-lb-modal, .rpg-lb-context-menu')) return;
+
         // Expand the selector to capture mobile drawer buttons, nav items, and localized data-i18n attributes in ST mobile UI
         const target = e.target.closest([
             '#world_info_button',

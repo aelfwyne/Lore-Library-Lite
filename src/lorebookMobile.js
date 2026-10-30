@@ -15,7 +15,8 @@ import { getSettings, saveSettings } from '../index.js';
 import * as lorebookAPI from './lorebookAPI.js';
 import * as campaignManager from './campaignManager.js';
 import { getLorebookModal } from './lorebookModal.js';
-import { escapeHtml } from './utils.js';
+import { escapeHtml, getPositionBadgeText, estimateEntryTokens } from './utils.js';
+import { buildLoreTypeOptionsHtml, buildFormatOptionsHtml } from './aiPrompts.js';
 
 const CAMPAIGN_ICONS = [
     'fa-dragon', 'fa-hat-wizard', 'fa-wand-sparkles', 'fa-shield-halved',
@@ -62,7 +63,7 @@ function debouncedSave(worldName, data) {
 
 let searchDebounceTimer = null;
 
-async function renderEntriesForBook(worldName, container, preloadedData = null) {
+export async function renderEntriesForBook(worldName, container, preloadedData = null) {
     container.innerHTML = '<div class="rpg-lb-loading"><i class="fa-solid fa-spinner fa-spin"></i> Loading entries...</div>';
 
     const data = preloadedData || await lorebookAPI.loadWorldData(worldName);
@@ -102,7 +103,7 @@ function buildEntryHtml(worldName, uid, entry) {
     const w = escapeHtml(worldName);
     const isEnabled = !entry.disable;
     const titleText = entry.comment || `Entry ${uid}`;
-    const tokEst = Math.round((entry.content?.length || 0) / 3.5);
+    const tokEst = estimateEntryTokens(entry);
 
     let header = `<div class="rpg-lb-entry-header">`;
     header += `<i class="fa-solid fa-chevron-right rpg-lb-entry-chevron"></i>`;
@@ -112,11 +113,10 @@ function buildEntryHtml(worldName, uid, entry) {
     header += `<option value="constant" ${entry.constant ? 'selected' : ''}>&#x1F535;</option>`;
     header += `<option value="vectorized" ${entry.vectorized ? 'selected' : ''}>&#x1F517;</option>`;
     header += `</select>`;
-    header += `<span class="rpg-lb-entry-title"><i class="fa-solid fa-scroll"></i> ${escapeHtml(titleText)}</span>`;
-    const posBadgeMap = { 0: '↑Char', 1: '↓Char', 2: '↑AN', 3: '↓AN', 4: '@D', 5: '↑EM', 6: '↓EM', 7: 'Outlet' };
-    header += `<span class="rpg-lb-entry-badge">${posBadgeMap[entry.position] ?? '↑Char'} ${entry.position == 4 ? 'd' + (entry.depth ?? 4) : ''}</span>`;
-    header += `<span class="rpg-lb-entry-badge">~${tokEst} tok</span>`;
-    header += `<div class="rpg-lb-entry-order-inline"><span>Order</span><input type="number" value="${entry.order ?? 100}" min="0" max="9999" data-world="${w}" data-uid="${uid}" data-field="order"></div>`;
+    header += `<span class="rpg-lb-entry-title"><i class="fa-solid fa-scroll"></i> <span class="rpg-lb-entry-title-text">${escapeHtml(titleText)}</span></span>`;
+    header += `<span class="rpg-lb-entry-badge rpg-lb-entry-pos-badge" title="Insertion position">${escapeHtml(getPositionBadgeText(entry))}</span>`;
+    header += `<span class="rpg-lb-entry-badge rpg-lb-entry-tok-badge" title="Estimated tokens">~${tokEst} tok</span>`;
+    header += `<div class="rpg-lb-entry-order-inline" title="Insertion order"><span>Order</span><input type="number" value="${entry.order ?? 100}" min="0" max="9999" data-world="${w}" data-uid="${uid}" data-field="order"></div>`;
     header += `<div class="rpg-lb-entry-actions">`;
     header += `<button class="rpg-lb-entry-action-btn rpg-lb-entry-delete" data-world="${w}" data-uid="${uid}" title="Delete"><i class="fa-solid fa-trash"></i></button>`;
     header += `</div></div>`;
@@ -242,25 +242,17 @@ function buildEntryHtml(worldName, uid, entry) {
     body += '<div class="rpg-lb-form-section rpg-lb-ai-revision-section">';
     body += '<div class="rpg-lb-section-divider collapsed"><i class="fa-solid fa-wand-magic-sparkles"></i> AI Revision Assistant <i class="fa-solid fa-chevron-down rpg-lb-section-toggle"></i></div>';
     body += '<div class="rpg-lb-collapsible-section" style="display:none; padding-top: 8px;">';
+    body += '<div class="rpg-lb-ai-settings-link-row"><button type="button" class="rpg-lb-ai-settings rpg-lb-ai-settings-link" title="Edit the prompts and XML templates used for AI generation"><i class="fa-solid fa-gear"></i> Edit Prompts &amp; Templates</button></div>';
 
     body += '<div class="rpg-lb-form-row" style="margin-bottom: 8px;">';
     body += '<div class="rpg-lb-field-group md"><div class="rpg-lb-field-label"><i class="fa-solid fa-tags"></i> Lore Type</div>';
     body += `<select class="rpg-lb-select rpg-lb-type-select" data-world="${w}" data-uid="${uid}">`;
-    body += '<option value="NPC" selected>NPC</option>';
-    body += '<option value="Location">Location</option>';
-    body += '<option value="Item">Item</option>';
-    body += '<option value="Event">Event</option>';
-    body += '<option value="Scene Summary">Scene Summary</option>';
-    body += '<option value="Scenario">Scenario</option>';
-    body += '<option value="Rules">Rules</option>';
+    body += buildLoreTypeOptionsHtml();
     body += '</select></div>';
 
     body += '<div class="rpg-lb-field-group md"><div class="rpg-lb-field-label"><i class="fa-solid fa-file-code"></i> Format</div>';
     body += `<select class="rpg-lb-select rpg-lb-format-select" data-world="${w}" data-uid="${uid}">`;
-    body += '<option value="Narrative" selected>Narrative</option>';
-    body += '<option value="Key: Value">Key: Value</option>';
-    body += '<option value="XML Tagged">XML Tagged</option>';
-    body += '<option value="XML Strict Formatting">XML Strict Formatting</option>';
+    body += buildFormatOptionsHtml();
     body += '</select></div>';
     body += '</div>';
 
@@ -297,8 +289,6 @@ function buildCheckbox(w, uid, field, label, checked) {
 }
 
 
-// Locate renderMobileLorebook in src/lorebookMobile.js and replace the function:
-
 export function renderMobileLorebook() {
     const container = document.querySelector('#rpg-lorebook-modal .rpg-lb-modal-body');
     if (!container) return;
@@ -316,36 +306,10 @@ export function renderMobileLorebook() {
     let activeCount = 0;
     let html = '';
 
-    const gs = lorebookAPI.getGlobalWISettings();
-    html += '<div class="rpg-lb-global-settings">';
-    html += '<div class="rpg-lb-global-settings-header"><i class="fa-solid fa-sliders"></i> <span>Global WI Settings</span>';
-    html += '<i class="fa-solid fa-chevron-right rpg-lb-global-chevron"></i></div>';
-    html += '<div class="rpg-lb-global-settings-body" style="display:none;">';
-    html += '<div class="rpg-lb-global-row">';
-    html += `<div class="rpg-lb-global-field"><label>Scan Depth</label><input type="number" data-global="world_info_depth" value="${gs.world_info_depth}" min="0" max="1000"></div>`;
-    html += `<div class="rpg-lb-global-field"><label>Context %</label><input type="number" data-global="world_info_budget" value="${gs.world_info_budget}" min="1" max="100"></div>`;
-    html += `<div class="rpg-lb-global-field"><label>Budget Cap</label><input type="number" data-global="world_info_budget_cap" value="${gs.world_info_budget_cap}" min="0" max="65536"></div>`;
-    html += `<div class="rpg-lb-global-field"><label>Min Activations</label><input type="number" data-global="world_info_min_activations" value="${gs.world_info_min_activations}" min="0" max="100"></div>`;
-    html += `<div class="rpg-lb-global-field"><label>Max Depth</label><input type="number" data-global="world_info_min_activations_depth_max" value="${gs.world_info_min_activations_depth_max}" min="0" max="100"></div>`;
-    html += `<div class="rpg-lb-global-field"><label>Max Recursion</label><input type="number" data-global="world_info_max_recursion_steps" value="${gs.world_info_max_recursion_steps}" min="0" max="100"></div>`;
-    html += '</div>';
-    html += '<div class="rpg-lb-global-row">';
-    html += '<div class="rpg-lb-global-field wide"><label>Insertion Strategy</label>';
-    html += `<select data-global="world_info_character_strategy">`;
-    html += `<option value="0" ${gs.world_info_character_strategy == 0 ? 'selected' : ''}>Sorted Evenly</option>`;
-    html += `<option value="1" ${gs.world_info_character_strategy == 1 ? 'selected' : ''}>Character Lore First</option>`;
-    html += `<option value="2" ${gs.world_info_character_strategy == 2 ? 'selected' : ''}>Global Lore First</option>`;
-    html += '</select></div>';
-    html += '</div>';
-    html += '<div class="rpg-lb-global-row checkboxes">';
-    html += `<label><input type="checkbox" data-global="world_info_include_names" ${gs.world_info_include_names ? 'checked' : ''}> Include Names</label>`;
-    html += `<label><input type="checkbox" data-global="world_info_recursive" ${gs.world_info_recursive ? 'checked' : ''}> Recursive Scan</label>`;
-    html += `<label><input type="checkbox" data-global="world_info_case_sensitive" ${gs.world_info_case_sensitive ? 'checked' : ''}> Case Sensitive</label>`;
-    html += `<label><input type="checkbox" data-global="world_info_match_whole_words" ${gs.world_info_match_whole_words ? 'checked' : ''}> Match Whole Words</label>`;
-    html += `<label><input type="checkbox" data-global="world_info_use_group_scoring" ${gs.world_info_use_group_scoring ? 'checked' : ''}> Use Group Scoring</label>`;
-    html += `<label><input type="checkbox" data-global="world_info_overflow_alert" ${gs.world_info_overflow_alert ? 'checked' : ''}> Alert On Overflow</label>`;
-    html += '</div>';
-    html += '</div></div>';
+    html += '<div class="rpg-lb-settings-buttons">'
+        + '<button type="button" class="rpg-lb-settings-btn rpg-lb-global-settings-btn" title="Scan depth, budget, recursion and matching options for World Info (all chats)"><i class="fa-solid fa-sliders"></i> Global WI Settings</button>'
+        + '<button type="button" class="rpg-lb-settings-btn rpg-lb-ai-settings" title="Edit the prompts and XML templates used for AI generation"><i class="fa-solid fa-wand-magic-sparkles"></i> AI Prompts</button>'
+        + '</div>';
 
     html += '<div class="rpg-lb-tab-bar">';
     html += `<div class="rpg-lb-tab ${lastTab === 'all' ? 'active' : ''}" data-tab="all">All</div>`;
@@ -898,66 +862,5 @@ export function initMobileLorebookEventDelegation() {
     });
 }
 
-async function handleFieldChange($el) {
-    const worldName = $el.data('world');
-    const uid = Number($el.data('uid'));
-    const field = $el.data('field');
-
-    if (!worldName || uid === undefined || !field) return;
-
-    const data = await lorebookAPI.loadWorldData(worldName);
-    if (!data) return;
-
-    const value = parseFieldValue(field, $el.is(':checkbox') ? $el.prop('checked') : $el.val(), $el);
-    lorebookAPI.updateEntryField(data, uid, field, value);
-
-    if (field === 'position') {
-        const $selected = $el.find('option:selected');
-        const roleStr = $selected.data('role');
-        if (roleStr !== '' && roleStr !== undefined) {
-            lorebookAPI.updateEntryField(data, uid, 'role', Number(roleStr));
-        }
-        const $entry = $el.closest('.rpg-lb-entry');
-        const $outletRow = $entry.find('.rpg-lb-outlet-row');
-        if (Number(value) === 7) {
-            $outletRow.slideDown(200);
-        } else {
-            $outletRow.slideUp(200);
-        }
-    }
-
-    await lorebookAPI.saveWorldData(worldName, data);
-}
-
-function parseFieldValue(field, rawValue, $el) {
-    if (field === 'key' || field === 'keysecondary') {
-        return String(rawValue).split(',').map(s => s.trim()).filter(Boolean);
-    }
-
-    if (field === 'caseSensitive' || field === 'matchWholeWords' || field === 'useGroupScoring') {
-        if (rawValue === 'null') return null;
-        if (rawValue === 'true') return true;
-        if (rawValue === 'false') return false;
-        return rawValue;
-    }
-
-    const numericFields = [
-        'position', 'depth', 'role', 'selectiveLogic', 'order',
-        'probability', 'scanDepth', 'groupWeight', 'sticky',
-        'cooldown', 'delay', 'delayUntilRecursion',
-    ];
-    if (numericFields.includes(field)) {
-        const num = Number(rawValue);
-        return isNaN(num) ? undefined : num;
-    }
-
-    const boolFields = [
-        'selective', 'constant', 'excludeRecursion', 'preventRecursion',
-        'ignoreBudget', 'useProbability', 'groupOverride', 'disable',
-    ];
-    if (boolFields.includes(field)) {
-        return $el.is(':checkbox') ? $el.prop('checked') : Boolean(rawValue);
-    }
-
-    return rawValue;
-}
+// Entry field saving for both desktop and mobile lives in lorebookRender.js
+// (see the shared [data-field] change/input handlers there).

@@ -15,10 +15,13 @@ import { getSettings, saveSettings } from '../index.js';
 import * as lorebookAPI from './lorebookAPI.js';
 import * as campaignManager from './campaignManager.js';
 import { getLorebookModal } from './lorebookModal.js';
-import { renderMobileLorebook, initMobileLorebookEventDelegation } from './lorebookMobile.js';
-import { escapeHtml } from './utils.js';
+import { renderMobileLorebook, initMobileLorebookEventDelegation, renderEntriesForBook } from './lorebookMobile.js';
+import { escapeHtml, getPositionBadgeText, estimateEntryTokens } from './utils.js';
+import { buildLoreTypeOptionsHtml, buildFormatOptionsHtml } from './aiPrompts.js';
 import { openXmlFormEditor, isXmlFormEditorOpen, closeXmlFormEditor } from './lorebookXmlEditor.js';
 import { refreshPopoutHighlight, expandAllPopoutFolds } from './lorebookPopoutHighlight.js';
+import { openAiPromptSettings, isAiPromptSettingsOpen, closeAiPromptSettings } from './aiPromptSettings.js';
+import { openGlobalSettings, isGlobalSettingsOpen, closeGlobalSettings } from './globalSettingsModal.js';
 
 const CAMPAIGN_ICONS = [
     'fa-dragon', 'fa-hat-wizard', 'fa-wand-sparkles', 'fa-shield-halved',
@@ -64,7 +67,6 @@ function debouncedSave(worldName, data) {
 }
 
 let searchDebounceTimer = null;
-const posBadgeMap = { 0: '↑Char', 1: '↓Char', 2: '↑AN', 3: '↓AN', 4: '@D', 5: '↑EM', 6: '↓EM', 7: 'Outlet' };
 
 let selectedBook = null;
 let selectedEntry = null;
@@ -206,34 +208,10 @@ function renderLeftPanel() {
     html += '<input type="file" class="rpg-lb-import-file" accept=".json,.lorebook,.png" hidden>';
     html += '</div>';
 
-    const gs = lorebookAPI.getGlobalWISettings();
-    html += '<div class="rpg-lb-global-settings">';
-    html += '<div class="rpg-lb-global-settings-header"><i class="fa-solid fa-sliders"></i> <span>Global Settings</span>';
-    html += '<i class="fa-solid fa-chevron-right rpg-lb-global-chevron"></i></div>';
-    html += '<div class="rpg-lb-global-settings-body" style="display:none;">';
-    html += '<div class="rpg-lb-global-row">';
-    html += `<div class="rpg-lb-global-field"><label>Scan Depth</label><input type="number" data-global="world_info_depth" value="${gs.world_info_depth}" min="0" max="1000"></div>`;
-    html += `<div class="rpg-lb-global-field"><label>Context %</label><input type="number" data-global="world_info_budget" value="${gs.world_info_budget}" min="1" max="100"></div>`;
-    html += `<div class="rpg-lb-global-field"><label>Budget Cap</label><input type="number" data-global="world_info_budget_cap" value="${gs.world_info_budget_cap}" min="0" max="65536"></div>`;
-    html += '</div><div class="rpg-lb-global-row">';
-    html += `<div class="rpg-lb-global-field"><label>Min Activations</label><input type="number" data-global="world_info_min_activations" value="${gs.world_info_min_activations}" min="0" max="100"></div>`;
-    html += `<div class="rpg-lb-global-field"><label>Max Depth</label><input type="number" data-global="world_info_min_activations_depth_max" value="${gs.world_info_min_activations_depth_max}" min="0" max="100"></div>`;
-    html += `<div class="rpg-lb-global-field"><label>Max Recursion</label><input type="number" data-global="world_info_max_recursion_steps" value="${gs.world_info_max_recursion_steps}" min="0" max="10"></div>`;
-    html += '</div>';
-    html += '<div class="rpg-lb-global-row"><div class="rpg-lb-global-field wide"><label>Strategy</label>';
-    html += `<select data-global="world_info_character_strategy">`;
-    html += `<option value="0" ${gs.world_info_character_strategy == 0 ? 'selected' : ''}>Sorted Evenly</option>`;
-    html += `<option value="1" ${gs.world_info_character_strategy == 1 ? 'selected' : ''}>Character Lore First</option>`;
-    html += `<option value="2" ${gs.world_info_character_strategy == 2 ? 'selected' : ''}>Global Lore First</option>`;
-    html += '</select></div></div>';
-    html += '<div class="rpg-lb-global-row checkboxes">';
-    html += `<label><input type="checkbox" data-global="world_info_include_names" ${gs.world_info_include_names ? 'checked' : ''}> Include Names</label>`;
-    html += `<label><input type="checkbox" data-global="world_info_recursive" ${gs.world_info_recursive ? 'checked' : ''}> Recursive Scan</label>`;
-    html += `<label><input type="checkbox" data-global="world_info_case_sensitive" ${gs.world_info_case_sensitive ? 'checked' : ''}> Case Sensitive</label>`;
-    html += `<label><input type="checkbox" data-global="world_info_match_whole_words" ${gs.world_info_match_whole_words ? 'checked' : ''}> Match Whole Words</label>`;
-    html += `<label><input type="checkbox" data-global="world_info_use_group_scoring" ${gs.world_info_use_group_scoring ? 'checked' : ''}> Use Group Scoring</label>`;
-    html += `<label><input type="checkbox" data-global="world_info_overflow_alert" ${gs.world_info_overflow_alert ? 'checked' : ''}> Alert On Overflow</label>`;
-    html += '</div></div></div>';
+    html += '<div class="rpg-lb-settings-buttons">'
+        + '<button type="button" class="rpg-lb-settings-btn rpg-lb-global-settings-btn" title="Scan depth, budget, recursion and matching options for World Info (all chats)"><i class="fa-solid fa-sliders"></i> Global WI Settings</button>'
+        + '<button type="button" class="rpg-lb-settings-btn rpg-lb-ai-settings" title="Edit the prompts and XML templates used for AI generation"><i class="fa-solid fa-wand-magic-sparkles"></i> AI Prompts</button>'
+        + '</div>';
 
     html += '</aside>';
 
@@ -351,23 +329,68 @@ function buildEntryRowHtml(worldName, uid, entry) {
     const w = escapeHtml(worldName);
     const isEnabled = !entry.disable;
     const titleText = entry.comment || `Entry ${uid}`;
-    const tokEst = Math.round((entry.content?.length || 0) / 3.5);
+    const tokEst = estimateEntryTokens(entry);
     const isSelected = selectedEntry && selectedEntry.world === worldName && selectedEntry.uid === uid;
 
     let stateEmoji = '🟢';
     if (entry.constant) stateEmoji = '🔵';
     else if (entry.vectorized) stateEmoji = '🔗';
 
+    // Mirrors the mobile entry header: badges, inline Order and a Delete button.
     let html = `<div class="rpg-lb-entry-row ${isSelected ? 'selected' : ''} ${isEnabled ? '' : 'disabled'}" data-world="${w}" data-uid="${uid}">`;
     html += `<div class="rpg-lb-toggle ${isEnabled ? 'active' : ''}" data-type="entry" data-world="${w}" data-uid="${uid}"></div>`;
     html += `<span class="rpg-lb-entry-row-state">${stateEmoji}</span>`;
-    html += `<span class="rpg-lb-entry-row-title">${escapeHtml(titleText)}</span>`;
-    html += `<span class="rpg-lb-entry-row-meta">${tokEst}t</span>`;
-    html += `<span class="rpg-lb-entry-row-pos">${posBadgeMap[entry.position] ?? '↑Char'}${entry.position == 4 ? 'd' + (entry.depth ?? 4) : ''}</span>`;
+    html += `<span class="rpg-lb-entry-row-title" title="${escapeHtml(titleText)}">${escapeHtml(titleText)}</span>`;
+    html += `<span class="rpg-lb-entry-badge rpg-lb-entry-pos-badge" title="Insertion position">${escapeHtml(getPositionBadgeText(entry))}</span>`;
+    html += `<span class="rpg-lb-entry-badge rpg-lb-entry-tok-badge" title="Estimated tokens">~${tokEst} tok</span>`;
+    html += `<div class="rpg-lb-entry-order-inline" title="Insertion order"><span>Order</span><input type="number" value="${entry.order ?? 100}" min="0" max="9999" data-world="${w}" data-uid="${uid}" data-field="order"></div>`;
+    html += `<button class="rpg-lb-entry-action-btn rpg-lb-entry-delete rpg-lb-entry-row-delete" data-world="${w}" data-uid="${uid}" title="Delete entry"><i class="fa-solid fa-trash"></i></button>`;
     html += '</div>';
     return html;
 }
 
+/**
+ * Re-renders every visible list of a book's entries (desktop middle panel
+ * and/or the expanded mobile accordion) after entries were added/removed.
+ * @param {string} worldName
+ */
+async function refreshBookEntries(worldName) {
+    if (selectedBook === worldName && document.querySelector('.rpg-lb-panel-middle')) {
+        await loadMiddlePanelEntries(worldName);
+    }
+    const mobileLists = document.querySelectorAll(`#rpg-lorebook-modal .rpg-lb-lore-entries[data-world="${CSS.escape(worldName)}"]`);
+    for (const list of mobileLists) {
+        if (list.style.display !== 'none' || list.children.length) {
+            await renderEntriesForBook(worldName, list);
+        }
+    }
+}
+
+/**
+ * After one field of an entry changes, update every place it is displayed
+ * (desktop row, mobile header, open editor) without re-rendering.
+ */
+function syncEntryDisplays(worldName, uid, field, entry, $source) {
+    if (!entry) return;
+    const $modal = $('#rpg-lorebook-modal');
+    const sel = `[data-world="${CSS.escape(worldName)}"][data-uid="${uid}"]`;
+    const $hosts = $modal.find(`.rpg-lb-entry-row${sel}, .rpg-lb-entry${sel}`);
+
+    if (field === 'comment') {
+        const title = entry.comment || `Entry ${uid}`;
+        $hosts.find('.rpg-lb-entry-row-title').text(title).attr('title', title);
+        $hosts.find('.rpg-lb-entry-title-text').text(title);
+    }
+    if (field === 'position' || field === 'depth') {
+        $hosts.find('.rpg-lb-entry-pos-badge').text(getPositionBadgeText(entry));
+    }
+    if (field === 'content') {
+        $hosts.find('.rpg-lb-entry-tok-badge').text(`~${estimateEntryTokens(entry)} tok`);
+    }
+    if (field === 'order') {
+        $modal.find(`input[data-field="order"]${sel}`).not($source).val(entry.order ?? 100);
+    }
+}
 function renderRightPanel() {
     let html = '<main class="rpg-lb-panel-right">';
 
@@ -552,26 +575,19 @@ function buildEditorHtml(worldName, uid, entry, isExpanded) {
     html += '<div class="rpg-lb-form-section rpg-lb-ai-revision-section">';
     html += '<div class="rpg-lb-section-divider collapsed"><i class="fa-solid fa-wand-magic-sparkles"></i> AI Revision Assistant <i class="fa-solid fa-chevron-down rpg-lb-section-toggle"></i></div>';
     html += '<div class="rpg-lb-collapsible-section" style="display:none; padding-top: 8px;">';
+    html += '<div class="rpg-lb-ai-settings-link-row"><button type="button" class="rpg-lb-ai-settings rpg-lb-ai-settings-link" title="Edit the prompts and XML templates used for AI generation"><i class="fa-solid fa-gear"></i> Edit Prompts &amp; Templates</button></div>';
 
     html += '<div class="rpg-lb-form-row" style="margin-bottom: 8px;">';
     html += '<div class="rpg-lb-field-group md"><div class="rpg-lb-field-label"><i class="fa-solid fa-tags"></i> Lore Type</div>';
     html += `<select class="rpg-lb-select rpg-lb-type-select" data-world="${w}" data-uid="${uid}">`;
-    html += '<option value="NPC" selected>NPC</option>';
-    html += '<option value="Location">Location</option>';
-    html += '<option value="Item">Item</option>';
-    html += '<option value="Event">Event</option>';
-    html += '<option value="Scene Summary">Scene Summary</option>';
-    html += '<option value="Scenario">Scenario</option>';
-    html += '<option value="Rules">Rules</option>';
+    html += buildLoreTypeOptionsHtml();
     html += '</select></div>';
 
     html += '<div class="rpg-lb-field-group md"><div class="rpg-lb-field-label"><i class="fa-solid fa-file-code"></i> Format</div>';
     html += `<select class="rpg-lb-select rpg-lb-format-select" data-world="${w}" data-uid="${uid}">`;
-    html += '<option value="Narrative" selected>Narrative</option>';
-    html += '<option value="Key: Value">Key: Value</option>';
-    html += '<option value="XML Tagged">XML Tagged</option>';
-    html += '<option value="XML Strict Formatting">XML Strict Formatting</option>';
+    html += buildFormatOptionsHtml();
     html += '</select></div>';
+    html += '</div>'; // closes the Lore Type / Format row
 
     html += `<div class="rpg-lb-field-group" style="margin-bottom: 8px;">`;
     html += `<div class="rpg-lb-field-label"><i class="fa-solid fa-comment-dots"></i> Update Lore Prompt</div>`;
@@ -877,8 +893,7 @@ export function initLorebookEventDelegation() {
         }
     });
 
-	// ADDED: Fullscreen button toggle handler (Desktop viewport maximize)
-    // Expands the modal content container to 100vw and 100vh, eliminating all margins and switching icons
+	// Fullscreen button toggle handler (Desktop viewport maximize)
     $modal.on('click', '.rpg-lb-fullscreen', function () {
         const $btn = $(this);
         const $icon = $btn.find('i');
@@ -895,7 +910,7 @@ export function initLorebookEventDelegation() {
         }
     });
 
-    // ADDED: Lock button toggle handler
+    // Lock button toggle handler
     $modal.on('click', '.rpg-lb-lock', function () {
         const $btn = $(this);
         const $icon = $btn.find('i');
@@ -908,6 +923,28 @@ export function initLorebookEventDelegation() {
         } else {
             $icon.removeClass('fa-lock').addClass('fa-lock-open');
             $btn.attr('title', 'Lock modal (prevent accidental close)');
+        }
+    });
+
+    // AI Prompt Settings (header gear + "Edit Prompts & Templates" link)
+    $modal.on('click', '.rpg-lb-ai-settings', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        openAiPromptSettings();
+    });
+
+    // Only offer "XML Strict Formatting" for lore types that have a strict template.
+    // Covers both the desktop editor (.rpg-lb-editor) and mobile cards (.rpg-lb-entry).
+    $modal.on('change', '.rpg-lb-type-select', function () {
+        const $scope = $(this).closest('.rpg-lb-editor, .rpg-lb-entry');
+        const $format = $scope.find('.rpg-lb-format-select');
+        const available = lorebookAPI.hasStrictTemplate($(this).val());
+
+        $format.find('option[value="XML Strict Formatting"]')
+            .prop({ hidden: !available, disabled: !available });
+
+        if (!available && $format.val() === 'XML Strict Formatting') {
+            $format.val('XML Tagged');
         }
     });
 
@@ -978,7 +1015,13 @@ export function initLorebookEventDelegation() {
         if (e.key === 'Escape') {
             const modal = getLorebookModal();
             if (modal && modal.isOpen()) {
-                if (isXmlFormEditorOpen()) {
+                if (isAiPromptSettingsOpen()) {
+                    closeAiPromptSettings(false);
+                    e.stopImmediatePropagation();
+                } else if (isGlobalSettingsOpen()) {
+                    closeGlobalSettings(false);
+                    e.stopImmediatePropagation();
+                } else if (isXmlFormEditorOpen()) {
                     closeXmlFormEditor(false);
                     e.stopImmediatePropagation();
                 } else if (expandedEditor) {
@@ -1048,9 +1091,56 @@ export function initLorebookEventDelegation() {
         setTimeout(() => $(document).one('click', () => $('.rpg-lb-context-menu').remove()), 0);
     }
 
+    // Touch: long-press opens the same menus as right-click.
+    const LONG_PRESS_TARGETS = '.rpg-lb-tree-book, .rpg-lb-book-spine, .rpg-lb-campaign-header, .rpg-lb-entry-row, .rpg-lb-entry-header';
+    let longPressTimer = null;
+    let longPressFiredAt = 0;
+    let longPressStart = null;
+    $modal.on('touchstart', LONG_PRESS_TARGETS, function (e) {
+        if ($(e.target).closest('input, textarea, select, button, .rpg-lb-toggle').length) return;
+        const touch = e.originalEvent.touches[0];
+        if (!touch) return;
+        const el = this;
+        longPressStart = { x: touch.clientX, y: touch.clientY };
+        clearTimeout(longPressTimer);
+        longPressTimer = setTimeout(() => {
+            longPressTimer = null;
+            longPressFiredAt = Date.now();
+            $(el).trigger($.Event('contextmenu', { clientX: longPressStart.x, clientY: longPressStart.y, target: el }));
+        }, 550);
+    });
+    $modal.on('touchmove', LONG_PRESS_TARGETS, function (e) {
+        const touch = e.originalEvent.touches[0];
+        if (!longPressTimer || !touch || !longPressStart) return;
+        if (Math.abs(touch.clientX - longPressStart.x) > 10 || Math.abs(touch.clientY - longPressStart.y) > 10) {
+            clearTimeout(longPressTimer);
+            longPressTimer = null;
+        }
+    });
+    $modal.on('touchend touchcancel', LONG_PRESS_TARGETS, function (e) {
+        clearTimeout(longPressTimer);
+        longPressTimer = null;
+        // Swallow the tap that ends a long-press so the row doesn't also
+        // expand/select underneath the menu.
+        if (Date.now() - longPressFiredAt < 1000 && e.cancelable) e.preventDefault();
+    });
+    // Android also fires a native contextmenu on long-press; ignore that duplicate.
+    $modal.on('contextmenu', LONG_PRESS_TARGETS, function (e) {
+        if (!e.originalEvent) return; // our own synthetic event
+        if (longPressTimer) {
+            // Native menu event arrived first: let it through, cancel ours.
+            clearTimeout(longPressTimer);
+            longPressTimer = null;
+            longPressFiredAt = Date.now();
+        } else if (Date.now() - longPressFiredAt < 1000) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+        }
+    });
+
     $modal.on('contextmenu', '.rpg-lb-campaign-header', function (e) {
         const campaignId = $(this).data('campaign');
-        if (campaignId === '__unfiled__') return;
+        if (campaignId === '__unfiled__' || campaignId === 'unfiled') return;
         showContextMenu(e, [
             {
                 icon: 'fa-solid fa-pen',
@@ -1068,7 +1158,8 @@ export function initLorebookEventDelegation() {
         ]);
     });
 
-    $modal.on('contextmenu', '.rpg-lb-tree-book', function (e) {
+    // Lorebook menu: desktop tree rows and mobile book spines.
+    $modal.on('contextmenu', '.rpg-lb-tree-book, .rpg-lb-book-spine', function (e) {
         const worldName = $(this).data('world');
         const currentCampaign = campaignManager.getCampaignForBook(worldName);
         const campaigns = campaignManager.getCampaignsInOrder();
@@ -1133,13 +1224,32 @@ export function initLorebookEventDelegation() {
                     return subItems;
                 },
             },
+            {
+                icon: 'fa-solid fa-file-export',
+                label: 'Export (JSON)',
+                action: async () => {
+                    try {
+                        await lorebookAPI.exportWorld(worldName);
+                    } catch (err) {
+                        console.error('[LoreLibrary] Export failed:', err);
+                        alert('Export failed: ' + err.message);
+                    }
+                },
+            },
             { separator: true },
             {
                 icon: 'fa-solid fa-trash',
                 label: 'Delete',
                 danger: true,
                 action: async () => {
-                    if (!confirm(`Delete "${worldName}"? This cannot be undone.`)) return;
+                    // Same safety rule as the Delete button: only empty books.
+                    const bookData = await lorebookAPI.loadWorldData(worldName, true);
+                    const entryCount = lorebookAPI.getEntryCount(bookData);
+                    if (entryCount > 0) {
+                        alert(`Cannot delete lorebook "${worldName}" because it still contains ${entryCount} entr${entryCount === 1 ? 'y' : 'ies'}. Please delete all entries first.`);
+                        return;
+                    }
+                    if (!confirm(`Permanently delete empty lorebook "${worldName}"?`)) return;
                     try {
                         if (currentCampaign) {
                             campaignManager.removeBookFromCampaign(currentCampaign.id, worldName);
@@ -1162,9 +1272,12 @@ export function initLorebookEventDelegation() {
         showContextMenu(e, menuItems);
     });
 
-    $modal.on('contextmenu', '.rpg-lb-entry-row', function (e) {
-        const worldName = $(this).data('world');
-        const uid = Number($(this).data('uid'));
+    // Entry menu: desktop rows and mobile entry headers.
+    $modal.on('contextmenu', '.rpg-lb-entry-row, .rpg-lb-entry-header', function (e) {
+        if ($(e.target).is('input, textarea, select')) return; // keep native menu for text fields
+        const $host = $(this).closest('.rpg-lb-entry-row, .rpg-lb-entry');
+        const worldName = $host.data('world');
+        const uid = Number($host.data('uid'));
         const allBooks = lorebookAPI.getAllWorldNames().filter(n => n !== worldName);
 
         const menuItems = [
@@ -1188,7 +1301,7 @@ export function initLorebookEventDelegation() {
                         }
                         newEntry.comment = (source.comment || '') + ' (Copy)';
                         await lorebookAPI.saveWorldData(worldName, data);
-                        updateMiddlePanel();
+                        await refreshBookEntries(worldName);
                     } catch (err) {
                         console.error('[LoreLibrary] Duplicate failed:', err);
                     }
@@ -1221,8 +1334,9 @@ export function initLorebookEventDelegation() {
                                 await lorebookAPI.saveWorldData(bookName, targetData);
                                 await lorebookAPI.deleteEntry(sourceData, uid);
                                 await lorebookAPI.saveWorldData(worldName, sourceData);
-                                if (selectedEntry && selectedEntry.uid === uid) selectedEntry = null;
-                                updateMiddlePanel();
+                                if (selectedEntry && selectedEntry.world === worldName && selectedEntry.uid === uid) selectedEntry = null;
+                                await refreshBookEntries(worldName);
+                                await refreshBookEntries(bookName);
                                 updateRightPanel();
                             } catch (err) {
                                 console.error('[LoreLibrary] Move entry failed:', err);
@@ -1246,11 +1360,11 @@ export function initLorebookEventDelegation() {
                     try {
                         await lorebookAPI.deleteEntry(data, uid);
                         await lorebookAPI.saveWorldData(worldName, data);
-                        if (selectedEntry && selectedEntry.uid === uid) {
+                        if (selectedEntry && selectedEntry.world === worldName && selectedEntry.uid === uid) {
                             selectedEntry = null;
                             updateRightPanel();
                         }
-                        updateMiddlePanel();
+                        await refreshBookEntries(worldName);
                     } catch (err) {
                         console.error('[LoreLibrary] Delete entry failed:', err);
                     }
@@ -1262,7 +1376,7 @@ export function initLorebookEventDelegation() {
     });
 
     $modal.on('click', '.rpg-lb-entry-row', function (e) {
-        if ($(e.target).closest('.rpg-lb-toggle').length) return;
+        if ($(e.target).closest('.rpg-lb-toggle, .rpg-lb-entry-order-inline, .rpg-lb-entry-action-btn').length) return;
         const worldName = $(this).data('world');
         const uid = Number($(this).data('uid'));
         selectedEntry = { world: worldName, uid };
@@ -1495,10 +1609,12 @@ export function initLorebookEventDelegation() {
         const worldName = $(this).data('world');
         const uid = Number($(this).data('uid'));
 
-        if (!confirm(`Delete entry ${uid} from "${worldName}"?`)) return;
-
         const data = await lorebookAPI.loadWorldData(worldName);
         if (!data) return;
+        const entry = data.entries[uid];
+        const entryName = entry?.comment || entry?.key?.join(', ') || `Entry ${uid}`;
+
+        if (!confirm(`Delete "${entryName}" from "${worldName}"? This cannot be undone.`)) return;
 
         await lorebookAPI.deleteEntry(data, uid);
         await lorebookAPI.saveWorldData(worldName, data);
@@ -1506,11 +1622,10 @@ export function initLorebookEventDelegation() {
         if (selectedEntry && selectedEntry.world === worldName && selectedEntry.uid === uid) {
             selectedEntry = null;
             expandedEditor = false;
+            if (!document.querySelector('.rpg-lb-panel-middle')) renderLorebook();
         }
 
-        if (selectedBook === worldName) {
-            await loadMiddlePanelEntries(worldName);
-        }
+        await refreshBookEntries(worldName);
         updateRightPanel();
     });
 
@@ -1559,12 +1674,7 @@ export function initLorebookEventDelegation() {
 
         await lorebookAPI.saveWorldData(worldName, data);
         
-        const $entries = $(this).closest('.rpg-lb-lore-entries');
-        if ($entries.length) {
-            await renderEntriesForBook(worldName, $entries[0], data);
-        } else {
-            await loadMiddlePanelEntries(worldName);
-        }
+        await refreshBookEntries(worldName);
     });
 
     $modal.on('click', '.rpg-lb-btn-new-book', async function () {
@@ -1600,11 +1710,18 @@ export function initLorebookEventDelegation() {
         await lorebookAPI.exportWorld(worldName);
     });
 
-    $modal.on('change', '.rpg-lb-editor input, .rpg-lb-editor select', async function () {
-        await handleFieldChange($(this));
+    // Entry field saving. Covers the desktop editor, the inline Order input
+    // on desktop rows, and the mobile accordion cards. Only elements with a
+    // data-field are entry fields; the state select has its own handler.
+    const FIELD_SCOPES = '.rpg-lb-editor, .rpg-lb-entry-row, .rpg-lb-entry';
+    $modal.on('change', 'input[data-field], select[data-field]', async function () {
+        const $el = $(this);
+        if (!$el.closest(FIELD_SCOPES).length || $el.hasClass('rpg-lb-state-select')) return;
+        await handleFieldChange($el);
     });
 
-    $modal.on('input', '.rpg-lb-editor textarea', async function () {
+    $modal.on('input', 'textarea[data-field]', async function () {
+        if (!$(this).closest(FIELD_SCOPES).length) return;
         const $el = $(this);
         const worldName = $el.data('world');
         const uid = Number($el.data('uid'));
@@ -1618,16 +1735,13 @@ export function initLorebookEventDelegation() {
         debouncedSave(worldName, data);
 
         if (field === 'content') {
-            const tokEst = Math.round(($el.val()?.length || 0) / 3.5);
+            const tokEst = estimateEntryTokens($el.val() || '');
             $el.closest('.rpg-lb-form-section').find('.rpg-lb-token-count').html(
                 `<i class="fa-solid fa-coins"></i> ~${tokEst} tokens`,
             );
         }
 
-        if (field === 'comment') {
-            const $row = $modal.find(`.rpg-lb-entry-row[data-world="${CSS.escape(worldName)}"][data-uid="${uid}"] .rpg-lb-entry-row-title`);
-            $row.text($el.val() || `Entry ${uid}`);
-        }
+        syncEntryDisplays(worldName, uid, field, data.entries[uid], $el);
     });
 
 
@@ -1639,19 +1753,11 @@ export function initLorebookEventDelegation() {
         $(this).next('.rpg-lb-collapsible-section').stop(true, true).slideToggle(200);
     });
 
-    $modal.on('change', '[data-global]', function () {
-        const $el = $(this);
-        const key = $el.data('global');
-        const isCheckbox = $el.is(':checkbox');
-        const value = isCheckbox ? $el.prop('checked') : Number($el.val());
-        lorebookAPI.setGlobalWISetting(key, value);
-    });
-
-    $modal.off('click', '.rpg-lb-global-settings-header').on('click', '.rpg-lb-global-settings-header', function (e) {
+    // Global WI Settings pop-out (replaces the old inline expander)
+    $modal.on('click', '.rpg-lb-global-settings-btn', function (e) {
         e.preventDefault();
         e.stopPropagation();
-        $(this).find('.rpg-lb-global-chevron').toggleClass('rotated');
-        $(this).next('.rpg-lb-global-settings-body').stop(true, true).slideToggle(200);
+        openGlobalSettings({ onSaved: () => { if (!isMobileView()) renderFooter(); } });
     });
 
     $modal.on('click', '.rpg-lb-campaign-icon[data-campaign]', function (e) {
@@ -1757,7 +1863,7 @@ async function handleFieldChange($el) {
         if (roleStr !== '' && roleStr !== undefined) {
             lorebookAPI.updateEntryField(data, uid, 'role', Number(roleStr));
         }
-        const $editor = $el.closest('.rpg-lb-editor');
+        const $editor = $el.closest('.rpg-lb-editor, .rpg-lb-entry');
         const $outletRow = $editor.find('.rpg-lb-outlet-row');
         if (Number(value) === 7) {
             $outletRow.slideDown(200);
@@ -1768,10 +1874,7 @@ async function handleFieldChange($el) {
 
     await lorebookAPI.saveWorldData(worldName, data);
 
-    if (field === 'comment') {
-        const $row = $(`#rpg-lorebook-modal .rpg-lb-entry-row[data-world="${CSS.escape(worldName)}"][data-uid="${uid}"] .rpg-lb-entry-row-title`);
-        $row.text($el.val() || `Entry ${uid}`);
-    }
+    syncEntryDisplays(worldName, uid, field, data.entries[uid], $el);
 }
 
 function parseFieldValue(field, rawValue, $el) {

@@ -38,12 +38,13 @@ import {
     world_info_use_group_scoring,
     world_info_overflow_alert,
     updateWorldInfoSettings,
-    getWorldInfoPrompt, // <-- ADDED
+    getWorldInfoPrompt,
 } from '/scripts/world-info.js'; 
 
-import { saveSettingsDebounced, getRequestHeaders, generateRaw, getMaxPromptTokens } from '/script.js'; // <-- ADDED generateRaw, getMaxPromptTokens
+import { saveSettingsDebounced, getRequestHeaders, generateRaw, getMaxPromptTokens } from '/script.js';
 import { download } from '/scripts/utils.js';
 import { getContext } from '/scripts/extensions.js';
+import { getAiPromptConfig, findLoreType, hasStrictTemplate as typeHasStrictTemplate, fillPromptTemplate, STRICT_FORMAT } from './aiPrompts.js';
 
 const wiDataCache = new Map();
 
@@ -259,291 +260,28 @@ export async function exportWorld(name) {
     download(JSON.stringify(data), `${name}.json`, 'application/json');
 }
 
-/**
- * System prompt directives for Lore Types
- */
-const LORE_TYPE_INSTRUCTIONS = {
-    'NPC': 'Focus on physical description, personality traits, motivations, key relationships, current status/location, capabilities, and notable history.',
-    'Location': 'Focus on visual description, sensory details (sounds, smells), spatial layout/geography, atmosphere/mood, points of interest, appropriate items and decore, etc.',
-    'Item': 'Focus on physical features, material composition, origin/provenance, magical or mechanical properties, current owner/location, and significance.',
-    'Event': 'Focus on chronological sequence, key actors involved, major decisions/turning points, immediate outcomes, and long-term consequences.',
-    'Scene Summary': 'Focus on a high-level narrative summary of recent actions, key decisions made, unresolved tensions, active stakes, and immediate character positioning.',
-    'Scenario': 'Focus on the overarching plot context, immediate objectives, active threats, environmental constraints, and the foundational conditions that characters must navigate.',
-    'Rules': 'Focus on the explicit mechanics, limitations, costs, and execution of magical, technological, or systemic laws. Clearly define what is permitted, what is strictly impossible, and the consequences or side effects of usage.'
-};
-
-
-const STRICT_XML_TEMPLATES = {
-    'NPC': `Output strictly using the predefined XML template below. Use brief descriptive words and phrases rather than narrative prose to minimize token count without losing content. Do not overly explain traits. 
-
-CRITICAL PRESERVATION INSTRUCTION: You MUST PRESERVE established core attributes, especially within <psychology>, <behaviors>, <appearance>, and <background>. DO NOT rewrite, alter, or "refresh" existing personality traits, alignment, or history just because you are updating the card. Only modify these core fields if the recent chat history explicitly dictates a permanent character change. Physical developmental changes related to a change in life stage are allowable.
-
-If the user has requested expansion, addition, updating or elaboration, then use chat and lore context to fill or create missing information, inferring missing information based on known attributes or likely values.
-
-Map synonymous attributes to their corresponding canonical tags (e.g., map "race" to <species>, "hometown" to <home>, etc.). Any additional details, traits, or attributes that do not clearly fit into the predefined schema MUST be placed inside <extra> using clean, descriptive sub-tags (e.g., <extra><title>...</title><weapon>...</weapon></extra>). 
-
-Enumerate family members (children, siblings, parents) sequentially inside their parent tags with age and gender.
-
-CRITICAL INSTRUCTION FOR PERSISTENT NOTES: If the target entry contains a <persistent_notes> section, you MUST preserve the entire tag and its exact text content word-for-word without adding, modifying, or deleting anything inside it. If it was empty or not present, leave <persistent_notes></persistent_notes> empty. 
-
-Do not modify the predefined XML structure or add new parent tags.
-
-<character_card>
-<name></name>
-<aliases></aliases>
-<species></species>
-<gender></gender>
-<age></age>
-<chronological_age></chronological_age>
-<birthdate></birthdate>
-<parents>
-</parents>
-<spouse></spouse>
-<children>
-</children>
-<home></home>
-<birthplace></birthplace>
-<occupation></occupation>
-
-<appearance>
-\t<build></build>
-\t<height></height>
-\t<weight></weight>
-\t<eyes></eyes>
-\t<hair></hair>
-\t<skin></skin>
-\t<clothing></clothing>
-\t<presence></presence>
-</appearance>
-
-<psychology>
-\t<personality></personality>
-\t<likes></likes>
-\t<dislikes></dislikes>
-\t<fears></fears>
-\t<morality></morality>
-\t<alignment></alignment>
-</psychology>
-
-<behaviors>
-\t<mannerisms></mannerisms>
-\t<speech_style></speech_style>
-\t<combat_style></combat_style>
-\t<flaws></flaws>
-</behaviors>
-
-<abilities>
-\t<talents></talents>
-\t<magical_power></magical_power>
-</abilities>
-
-<background>
-\t<origin></origin>
-\t<past_events></past_events>
-</background>
-
-<relationships>
-\t<allies></allies>
-\t<friends></friends>
-\t<rivals></rivals>
-
-\t<siblings>
-\t</siblings>
-
-</relationships>
-
-<goals>
-\t<goal_1></goal_1>
-\t<goal_2></goal_2>
-</goals>
-
-<inventory>
-</inventory>
-
-<extra>
-</extra>
-
-<persistent_notes>
-</persistent_notes>
-</character_card>`,
-
-    'Location': `Output strictly using the predefined XML template below. Use brief descriptive words and phrases rather than narrative prose to minimize token count without losing content. Map synonymous attributes to their canonical tags. Any attributes that do not fit into the predefined schema MUST be placed inside <extra> using clean, descriptive sub-tags.
-
-CRITICAL INSTRUCTION FOR PERSISTENT NOTES: If the target entry contains a <persistent_notes> section, you MUST preserve the entire tag and its exact text content word-for-word without adding, modifying, or deleting anything inside it. If it was empty or not present, leave <persistent_notes></persistent_notes> empty.
-
-Do not modify the predefined XML structure.
-
-<location_card>
-<name></name>
-<type></type>
-<region></region>
-<coordinates_or_position></coordinates_or_position>
-<atmosphere></atmosphere>
-
-<sensory>
-\t<visual></visual>
-\t<auditory></auditory>
-\t<olfactory></olfactory>
-</sensory>
-
-<layout>
-\t<landmarks></landmarks>
-\t<points_of_interest></points_of_interest>
-</layout>
-
-<inhabitants>
-\t<factions></factions>
-\t<key_figures></key_figures>
-</inhabitants>
-
-<history_and_lore>
-\t<origin></origin>
-\t<events></events>
-</history_and_lore>
-
-<extra>
-</extra>
-
-<persistent_notes>
-</persistent_notes>
-</location_card>`,
-
-    'Item': `Output strictly using the predefined XML template below. Use brief descriptive words and phrases rather than narrative prose to minimize token count without losing content. Map synonymous attributes to their canonical tags. Any attributes that do not fit into the predefined schema MUST be placed inside <extra> using clean, descriptive sub-tags.
-
-CRITICAL INSTRUCTION FOR PERSISTENT NOTES: If the target entry contains a <persistent_notes> section, you MUST preserve the entire tag and its exact text content word-for-word without adding, modifying, or deleting anything inside it. If it was empty or not present, leave <persistent_notes></persistent_notes> empty.
-
-Do not modify the predefined XML structure.
-
-<item_card>
-<name></name>
-<type></type>
-<material></material>
-<current_owner></current_owner>
-<current_location></current_location>
-
-<properties>
-\t<physical></physical>
-\t<magical_or_tech></magical_or_tech>
-\t<limitations></limitations>
-</properties>
-
-<history>
-\t<origin></origin>
-\t<significance></significance>
-</history>
-
-<extra>
-</extra>
-
-<persistent_notes>
-</persistent_notes>
-</item_card>`,
-
-    'Event': `Output strictly using the predefined XML template below. Use brief descriptive phrasing to minimize token count. Map synonymous attributes to canonical tags. Any extra details belong in <extra> with descriptive sub-tags.
-
-CRITICAL INSTRUCTION FOR PERSISTENT NOTES: If the target entry contains a <persistent_notes> section, you MUST preserve the entire tag and its exact text content word-for-word without adding, modifying, or deleting anything inside it. If it was empty or not present, leave <persistent_notes></persistent_notes> empty.
-
-Do not modify the predefined XML structure.
-
-<event_card>
-<name></name>
-<date_or_era></date_or_era>
-<location></location>
-<key_participants></key_participants>
-
-<chronology>
-\t<causes></causes>
-\t<turning_points></turning_points>
-\t<climax></climax>
-</chronology>
-
-<outcomes>
-\t<immediate_results></immediate_results>
-\t<long_term_consequences></long_term_consequences>
-</outcomes>
-
-<extra>
-</extra>
-
-<persistent_notes>
-</persistent_notes>
-</event_card>`,
-
-    'Scene Summary': `Output strictly using the predefined XML template below. Use concise phrasing to minimize tokens. Map synonymous attributes to canonical tags. Any unmatched attributes belong inside <extra> with descriptive sub-tags.
-
-CRITICAL INSTRUCTION FOR PERSISTENT NOTES: If the target entry contains a <persistent_notes> section, you MUST preserve the entire tag and its exact text content word-for-word without adding, modifying, or deleting anything inside it. If it was empty or not present, leave <persistent_notes></persistent_notes> empty.
-
-<scene_summary>
-<setting></setting>
-<active_characters></active_characters>
-<key_decisions></key_decisions>
-<unresolved_conflicts></unresolved_conflicts>
-<immediate_stakes></immediate_stakes>
-<extra>
-</extra>
-
-<persistent_notes>
-</persistent_notes>
-</scene_summary>`,
-
-    'Scenario': `Output strictly using the predefined XML template below. Use brief phrasing to keep token count low. Map synonymous attributes to canonical tags. Any unmatched attributes belong inside <extra> with descriptive sub-tags.
-
-CRITICAL INSTRUCTION FOR PERSISTENT NOTES: If the target entry contains a <persistent_notes> section, you MUST preserve the entire tag and its exact text content word-for-word without adding, modifying, or deleting anything inside it. If it was empty or not present, leave <persistent_notes></persistent_notes> empty.
-
-<scenario_card>
-<title></title>
-<plot_context></plot_context>
-<objectives></objectives>
-<active_threats></active_threats>
-<environmental_constraints></environmental_constraints>
-<extra>
-</extra>
-
-<persistent_notes>
-</persistent_notes>
-</scenario_card>`,
-
-    'Rules': `Output strictly using the predefined XML template below. Keep mechanics and limitations concise. Map synonymous attributes to canonical tags. Any unmatched attributes belong inside <extra> with descriptive sub-tags.
-
-CRITICAL INSTRUCTION FOR PERSISTENT NOTES: If the target entry contains a <persistent_notes> section, you MUST preserve the entire tag and its exact text content word-for-word without adding, modifying, or deleting anything inside it. If it was empty or not present, leave <persistent_notes></persistent_notes> empty.
-
-<rule_definition>
-<system_name></system_name>
-<mechanics></mechanics>
-<limitations></limitations>
-<costs_and_side_effects></costs_and_side_effects>
-<permitted_actions></permitted_actions>
-<strictly_impossible></strictly_impossible>
-<extra>
-</extra>
-
-<persistent_notes>
-</persistent_notes>
-</rule_definition>`
-};
-
-const FORMAT_INSTRUCTIONS = {
-    'Narrative': 'Output as clean, cohesive narrative prose using well-structured paragraphs.',
-    'Key: Value': 'Output strictly as a list of `Key: Value` attributes (e.g., Name: ..., Status: ..., Traits: ...). Keep entries concise and easy to scan.',
-    'XML Tagged': 'Output using clean XML tags to isolate distinct attributes (e.g., <appearance>...</appearance>, <traits>...</traits>, <history>...</history>).',
-    'XML Strict Formatting': 'Output strictly matching the template provided for this category.'
-};
+// Prompt text, lore types, format instructions and strict XML templates
+// now live in ./aiPrompts.js and are user-editable via the AI Prompt
+// Settings screen. hasStrictTemplate is re-exported for existing callers.
+export { hasStrictTemplate } from './aiPrompts.js';
 
 
 /**
  * Sends a revision prompt configured by Lore Type and Format settings,
  * explicitly injecting recent chat history to ensure consistent context.
- * 
+ * All prompt text comes from the user-editable AI prompt configuration.
+ *
  * @param {string} updatePrompt - User instructions for updating the entry
  * @param {Object} currentEntry - The current lorebook entry object
- * @param {string} loreType - Selected lore category ('NPC', 'Location', etc.)
- * @param {string} format - Selected output format ('Narrative', 'Key: Value', 'XML Tagged')
- * @param {number} maxChatMessages - Maximum number of recent chat messages to include (default: 20)
+ * @param {string} loreType - Selected lore type name (as configured in settings)
+ * @param {string} format - Selected output format ('Narrative', 'Key: Value', 'XML Tagged', 'XML Strict Formatting')
+ * @param {number|null} maxChatMessages - Recent chat messages to include (null = use the configured depth)
  * @returns {Promise<string>} Revised entry text
  */
- 
+export async function suggestEntryRevision(updatePrompt, currentEntry, loreType = 'NPC', format = 'Narrative', maxChatMessages = null) {
+    const config = getAiPromptConfig();
+    const depth = Number.isFinite(maxChatMessages) ? maxChatMessages : config.chatHistoryDepth;
 
-export async function suggestEntryRevision(updatePrompt, currentEntry, loreType = 'NPC', format = 'Narrative', maxChatMessages = 20) {
     const context = getContext();
     const { chat, name1, name2 } = context;
 
@@ -551,13 +289,15 @@ export async function suggestEntryRevision(updatePrompt, currentEntry, loreType 
     let formattedChatHistory = '(No recent chat history available)';
     let chatForWI = [];
 
-    if (Array.isArray(chat) && chat.length > 0) {
-        const recentMessages = chat.slice(-maxChatMessages);
+    if (Array.isArray(chat) && chat.length > 0 && depth > 0) {
+        const recentMessages = chat.slice(-depth);
         const coreChat = recentMessages.filter(msg => msg && !msg.is_system);
 
-        formattedChatHistory = coreChat
-            .map(msg => `[${msg.name || (msg.is_user ? (name1 || 'User') : (name2 || 'Assistant'))}]: ${msg.mes}`)
-            .join('\n\n');
+        if (coreChat.length > 0) {
+            formattedChatHistory = coreChat
+                .map(msg => `[${msg.name || (msg.is_user ? (name1 || 'User') : (name2 || 'Assistant'))}]: ${msg.mes}`)
+                .join('\n\n');
+        }
 
         // The ST WI scanner expects a reversed array of strings
         chatForWI = coreChat.map(x => world_info_include_names ? `${x.name || (x.is_user ? (name1 || 'User') : (name2 || 'Assistant'))}: ${x.mes}` : x.mes).reverse();
@@ -576,45 +316,40 @@ export async function suggestEntryRevision(updatePrompt, currentEntry, loreType 
         }
     }
 
-    // 3. Assemble Custom Prompt
-    const typeGuidance = LORE_TYPE_INSTRUCTIONS[loreType] || LORE_TYPE_INSTRUCTIONS['NPC'];
-    
-    // --- CHANGED HERE ---
-    let formatGuidance = FORMAT_INSTRUCTIONS[format] || FORMAT_INSTRUCTIONS['Narrative'];
-    if (format === 'XML Strict Formatting') {
-        formatGuidance = STRICT_XML_TEMPLATES[loreType] || STRICT_XML_TEMPLATES['NPC'];
+    // 3. Assemble Custom Prompt from the configured template
+    const typeDef = findLoreType(loreType, config);
+    const typeName = typeDef?.name || loreType;
+    const typeGuidance = typeDef?.instruction || '';
+
+    // Strict formatting is only valid for types with a template; otherwise
+    // fall back to plain XML Tagged rather than borrowing another type's template.
+    const effectiveFormat = (format === STRICT_FORMAT && !typeHasStrictTemplate(typeName, config))
+        ? 'XML Tagged'
+        : (config.formats[format] !== undefined ? format : 'Narrative');
+
+    let formatGuidance = config.formats[effectiveFormat] || '';
+    if (effectiveFormat === STRICT_FORMAT) {
+        formatGuidance = [formatGuidance.trim(), typeDef.strictTemplate.trim()].filter(Boolean).join('\n\n');
     }
-    // --------------------
 
-    const userInstructions = updatePrompt?.trim() || 'Update and refine this entry to reflect recent developments in the chat history.';
+    const userInstructions = updatePrompt?.trim() || config.defaultInstruction;
 
-    // This acts as the actual System Prompt, completely replacing ST's global roleplay sysprompt
-    const systemPromptOverride = `[SYSTEM MANDATE — OVERRIDE ALL ROLEPLAY INSTRUCTIONS]
-ATTENTION: STOP ROLEPLAYING IMMEDIATELY.
-DO NOT ACT AS ANY CHARACTER. DO NOT CONTINUE THE STORY. DO NOT GENERATE DIALOGUE.
-YOU ARE AN OUT-OF-CHARACTER (OOC) TECHNICAL DOCUMENT EDITOR.
-YOUR ONLY TASK IS TO REVISE THE LOREBOOK ENTRY PROVIDED BELOW BASED ON THE RECENT CHAT HISTORY.
-OUTPUT ONLY THE REVISED LOREBOOK ENTRY CONTENT IN THE EXACT FORMAT REQUESTED. NO CONVERSATIONAL FILLER.`;
+    // The system prompt completely replaces ST's global roleplay sysprompt
+    const systemPromptOverride = config.systemPrompt;
 
-    // This acts as the User message
-    const userPromptText = `[CATEGORY FOCUS: ${loreType.toUpperCase()}]
-${typeGuidance}
-
-[OUTPUT FORMAT REQUIREMENT: ${format.toUpperCase()}]
-${formatGuidance}
-
-${activeLoreBlock}
-[RECENT CHAT HISTORY FOR CONTEXT]
-${formattedChatHistory}
-
-[TARGET LOREBOOK ENTRY TO REVISE]
-Title: ${currentEntry.comment || 'Untitled'}
-Keywords: ${(currentEntry.key || []).join(', ')}
-Current Content:
-${currentEntry.content || '(Empty)'}
-
-[USER REVISION INSTRUCTIONS]
-${userInstructions}`;
+    // The user message, built from the editable template
+    const userPromptText = fillPromptTemplate(config.userPromptTemplate, {
+        LORE_TYPE: typeName.toUpperCase(),
+        TYPE_GUIDANCE: typeGuidance,
+        FORMAT: effectiveFormat.toUpperCase(),
+        FORMAT_GUIDANCE: formatGuidance,
+        ACTIVE_LORE: activeLoreBlock,
+        CHAT_HISTORY: formattedChatHistory,
+        ENTRY_TITLE: currentEntry.comment || 'Untitled',
+        ENTRY_KEYWORDS: (currentEntry.key || []).join(', '),
+        ENTRY_CONTENT: currentEntry.content || '(Empty)',
+        USER_INSTRUCTIONS: userInstructions,
+    });
 
     // 4. Call generateRaw directly, bypassing ST's roleplay pipeline
     if (typeof generateRaw !== 'function') {
@@ -624,7 +359,7 @@ ${userInstructions}`;
     const response = await generateRaw({
         prompt: userPromptText.trim(),
         systemPrompt: systemPromptOverride,
-        instructOverride: false, // Ensures your normal Instruct Mode tags (User/System/Assistant) are wrapped around the prompt
+        instructOverride: false,
         quietToLoud: false
     });
 

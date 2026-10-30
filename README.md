@@ -17,6 +17,20 @@ Warning: This code is heavily altered from the original project as it was not wr
 ![Preview Image](preview.png)
 
 ## Changes
+* **Update 3.3 AI Prompt Settings, Export & Mobile Fixes, Display Fixes**
+  * Global World Info settings moved from the inline expander into their own pop-out window, with a short explanation under each option. Changes apply when you click **Save** (Cancel discards).
+  * The old expander is replaced by two buttons, **Global WI Settings** and **AI Prompts**, at the bottom of the left panel on desktop and at the top on mobile.
+  * Desktop entry rows again show the position and token badges, an inline **Order** box and a **Delete** button, matching the mobile layout. The middle panel is a little wider to fit them.
+  * **Export (JSON)** added to the lorebook right-click menu. The export button on the book header still works.
+  * Right-click menus now work on mobile too: long-press a lorebook or entry (Rename / Move / Export / Delete, and Duplicate / Move / Delete for entries).
+  * Fixed: on the mobile/tablet layout, edits to entries (title, content, keywords, Order, etc.) were not being saved.
+  * Fixed: deleting a lorebook from the right-click menu now follows the same rule as the Delete button: the book must be empty first.
+  * Fixed: typing in the AI Revision prompt/preview boxes no longer writes stray data into the entry.
+  * All AI Revision prompts are now user-editable. Open **AI Prompt Settings** from the gear icon in the Lore Library title bar, or from the "Edit Prompts & Templates" link in the AI Revision Assistant.
+  * Editable blocks: System Prompt, Prompt Template (with placeholders such as `{{CHAT_HISTORY}}` and `{{ENTRY_CONTENT}}`), default revision instruction, number of chat messages sent, Output Format instructions, and each Lore Type's instruction and Strict XML Template.
+  * Lore Types can be added, renamed, reordered and deleted. Any type with a Strict XML Template gets the "XML Strict Formatting" option.
+  * **Restore Defaults** resets everything to the built-in prompts. Each block also has its own Reset button.
+  * Fixed: the "Species" Lore Type was sending the NPC (desktop) or Creature (mobile) instructions instead of its own.
 * **Update 3.2 Editor Update
   * The popout editor has been updated to support xml syntax hilighting.
   * Minor changes to the strict XML template for NPC generation.
@@ -26,7 +40,7 @@ Warning: This code is heavily altered from the original project as it was not wr
   * Hover tooltip added to clarify that toggles on the left panel are Global activation, not per chat or per character.
 * **Feature Update 3 and Bug Fix Update**
   * Refined AI Assisted Revisions - System Prompt is now bypassed to prevent prompt collision. This should stop the AI from trying to RP/Storytell when revising lore cards.
-  * Strict XML Option added to revise formats. Instructs the AI to use the hardcoded template. Currently only the NPC template has been refined, others are placeholders. Future updates may include user editing of templates.
+  * Strict XML Option added to revise formats. Instructs the AI to use the template for the selected Lore Type (editable since 3.3).
   * Search bar added to filter Library entries. Triggers on KEYWORD and TITLE matches.
   * Lore entry screen organized to be more space efficient.
 * **Feature Update 2**
