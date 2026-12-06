@@ -18,6 +18,8 @@ import { getLorebookModal } from './lorebookModal.js';
 import { renderMobileLorebook, initMobileLorebookEventDelegation, renderEntriesForBook } from './lorebookMobile.js';
 import { escapeHtml, getPositionBadgeText, estimateEntryTokens } from './utils.js';
 import { buildLoreTypeOptionsHtml, buildFormatOptionsHtml } from './aiPrompts.js';
+import { hasSuggestion, getSuggestion, rememberSuggestion, forgetSuggestion } from './aiRevisionStore.js';
+import { openCompareDialog, isCompareDialogOpen } from './lorebookDiffView.js';
 import { openXmlFormEditor, isXmlFormEditorOpen, closeXmlFormEditor } from './lorebookXmlEditor.js';
 import { refreshPopoutHighlight, expandAllPopoutFolds } from './lorebookPopoutHighlight.js';
 import { openAiPromptSettings, isAiPromptSettingsOpen, closeAiPromptSettings } from './aiPromptSettings.js';
@@ -594,17 +596,11 @@ function buildEditorHtml(worldName, uid, entry, isExpanded) {
     html += `<textarea class="rpg-lb-textarea rpg-lb-update-prompt" data-world="${w}" data-uid="${uid}" rows="2" placeholder="e.g., Update this entry to reflect recent developments..."></textarea>`;
     html += `</div>`;
 
-    html += `<button type="button" class="rpg-lb-btn-suggest-revision" data-world="${w}" data-uid="${uid}" style="margin-bottom: 8px; width: 100%;"><i class="fa-solid fa-bolt"></i> Suggest Revision</button>`;
-
-    html += `<div class="rpg-lb-field-group">`;
-    html += `<div class="rpg-lb-field-label" style="display: flex; justify-content: space-between; align-items: center;">`;
-    html += `<span><i class="fa-solid fa-file-pen"></i> Revision Preview (Temporary)</span>`;
-    html += `<label class="rpg-lb-wi-checkbox" style="margin: 0;"><input type="checkbox" class="rpg-lb-toggle-diff"><span class="rpg-lb-check-box"><i class="fa-solid fa-check"></i></span> Show Diff</label>`;
-    html += `</div>`;
-    
-    html += `<textarea class="rpg-lb-textarea rpg-lb-revision-preview" rows="5" placeholder="AI generated revision will appear here..."></textarea>`;
-    html += `<div class="rpg-lb-revision-diff-view" style="display: none; min-height: 110px; padding: 8px; border: 1px solid var(--rpg-accent, #555); border-radius: 4px; background: rgba(0,0,0,0.2); font-family: monospace; font-size: 0.9em; overflow-y: auto; max-height: 250px;"></div>`;
-    html += `</div>`;
+    html += '<div class="rpg-lb-revision-actions">';
+    html += `<button type="button" class="rpg-lb-btn-suggest-revision" data-world="${w}" data-uid="${uid}"><i class="fa-solid fa-bolt"></i> Suggest Revision</button>`;
+    html += `<button type="button" class="rpg-lb-btn-reopen-revision" data-world="${w}" data-uid="${uid}" title="Open the last suggestion for this entry again" style="${hasSuggestion(worldName, uid) ? '' : 'display:none;'}"><i class="fa-solid fa-clock-rotate-left"></i> Reopen Last Suggestion</button>`;
+    html += '</div>';
+    html += '<div class="rpg-lb-revision-hint"><i class="fa-solid fa-code-compare"></i> The suggestion opens side by side with the current entry. Edit it, revert single changes, then Accept to save it into the entry or Reject to discard it.</div>';
 
     html += '</div></div>';
 
@@ -859,6 +855,47 @@ export function initLorebookEventDelegation() {
         closePopoutEditor();
     });
 
+    // Pop-out Editor → compare view. The compare window is just another way
+    // to edit the same unsaved draft: left = the entry as it was when the
+    // Pop-out Editor opened, right = the current draft (editable).
+    // "Back to Editor" carries the right side back into the Pop-out Editor;
+    // "Save & Close" saves it to the entry straight away.
+    $('body').off('click', '#rpg-lb-popout-compare').on('click', '#rpg-lb-popout-compare', async function () {
+        if (!popoutState.isOpen || isCompareDialogOpen()) return;
+        expandAllPopoutFolds(); // compare the real text, never fold stubs
+        const draft = $('#rpg-lb-popout-textarea').val();
+
+        let title = 'Compare Changes';
+        try {
+            const data = await lorebookAPI.loadWorldData(popoutState.worldName);
+            const entry = data?.entries?.[popoutState.uid];
+            if (entry) title = `Compare Changes: ${entry.comment || `Entry ${popoutState.uid}`}`;
+        } catch { /* title is cosmetic */ }
+
+        const result = await openCompareDialog({
+            title,
+            leftText: popoutState.originalText,
+            rightText: draft,
+            leftLabel: 'Entry (as opened)',
+            rightLabel: 'Your edits',
+            acceptLabel: 'Save & Close',
+            acceptTitle: 'Save the right side into the entry and close the editor',
+            rejectLabel: 'Back to Editor',
+            rejectTitle: 'Return to the Pop-out Editor (your edits are kept, not saved yet)',
+            rejectIcon: 'fa-arrow-left',
+            hint: 'Edit the right side and watch the differences update. ↶ puts the original back for one change.',
+        });
+
+        if (!popoutState.isOpen) return;
+        $('#rpg-lb-popout-textarea').val(result.text);
+        refreshPopoutHighlight();
+        if (result.action === 'accept') {
+            savePopoutEditor();
+        } else {
+            $('#rpg-lb-popout-textarea').trigger('focus');
+        }
+    });
+
     $('body').off('click', '#rpg-lb-popout-discard').on('click', '#rpg-lb-popout-discard', function() {
         expandAllPopoutFolds(); // so a "just collapsed, nothing else changed" state isn't seen as dirty
         const currentText = $('#rpg-lb-popout-textarea').val();
@@ -948,74 +985,158 @@ export function initLorebookEventDelegation() {
         }
     });
 
+    // ─── AI Revision → Meld-style compare window ───────────────────────
+    // The suggestion opens side by side with the current entry. Accept
+    // writes the (edited) right side into the entry's Content and saves.
+
+    const revisionBusy = new Set();
+
+    /** Current AI options for an entry, read from its editor (desktop or mobile). */
+    function readRevisionParams($scope, fallback) {
+        if (!$scope || !$scope.length || !document.body.contains($scope[0])) return fallback;
+        return {
+            promptText: $scope.find('.rpg-lb-update-prompt').val()?.trim() || '',
+            loreType: $scope.find('.rpg-lb-type-select').val() || 'NPC',
+            format: $scope.find('.rpg-lb-format-select').val() || 'Narrative',
+        };
+    }
+
+    function revisionScopeFor($el) {
+        return $el.closest('.rpg-lb-editor, .rpg-lb-entry');
+    }
+
+    async function generateRevision(worldName, uid, params) {
+        const data = await lorebookAPI.loadWorldData(worldName);
+        const entry = data?.entries?.[uid];
+        if (!entry) throw new Error('This entry no longer exists.');
+        return lorebookAPI.suggestEntryRevision(params.promptText, entry, params.loreType, params.format);
+    }
+
+    function updateReopenButtons(worldName, uid) {
+        const sel = `.rpg-lb-btn-reopen-revision[data-world="${CSS.escape(worldName)}"][data-uid="${uid}"]`;
+        $modal.find(sel).css('display', hasSuggestion(worldName, uid) ? '' : 'none');
+    }
+
+    /** Write accepted text into the entry and refresh every place it is shown. */
+    async function applyRevision(worldName, uid, text, originalContent) {
+        const data = await lorebookAPI.loadWorldData(worldName);
+        const entry = data?.entries?.[uid];
+        if (!entry) {
+            alert('This entry no longer exists, so the revision could not be saved.');
+            return false;
+        }
+        if ((entry.content || '') !== originalContent &&
+            !confirm('This entry was changed while the compare window was open.\n\nReplace its content with the accepted version anyway?')) {
+            return false;
+        }
+        entry.content = text;
+        await lorebookAPI.saveWorldData(worldName, data);
+
+        const sel = `[data-world="${CSS.escape(worldName)}"][data-uid="${uid}"]`;
+        $modal.find(`textarea[data-field="content"]${sel}`).each(function () {
+            $(this).val(text);
+            $(this).closest('.rpg-lb-form-section').find('.rpg-lb-token-count').html(
+                `<i class="fa-solid fa-coins"></i> ~${estimateEntryTokens(text)} tokens`,
+            );
+        });
+        syncEntryDisplays(worldName, uid, 'content', entry);
+        if (typeof toastr !== 'undefined') toastr.success('Revision saved to the entry.');
+        return true;
+    }
+
+    async function showRevisionCompare(worldName, uid, suggestion, $scope, params) {
+        const data = await lorebookAPI.loadWorldData(worldName);
+        const entry = data?.entries?.[uid];
+        if (!entry) {
+            alert('Failed to load entry details.');
+            return;
+        }
+        const original = entry.content || '';
+        let lastParams = params;
+        // The AI reply is trimmed; match the entry's final newline so it isn't shown as a change.
+        const matchEnding = (t) => (original.endsWith('\n') && !String(t).endsWith('\n') ? `${t}\n` : t);
+
+        const result = await openCompareDialog({
+            title: `AI Revision: ${entry.comment || `Entry ${uid}`}`,
+            leftText: original,
+            rightText: matchEnding(suggestion),
+            leftLabel: 'Current entry',
+            rightLabel: 'AI suggestion',
+            acceptLabel: 'Accept & Save',
+            onRegenerate: async () => {
+                lastParams = readRevisionParams($scope, lastParams);
+                return matchEnding(await generateRevision(worldName, uid, lastParams));
+            },
+        });
+
+        if (result.action === 'accept') {
+            const saved = await applyRevision(worldName, uid, result.text, original);
+            if (saved) forgetSuggestion(worldName, uid);
+            else rememberSuggestion(worldName, uid, result.text);
+        } else {
+            // keep it (including any edits) so it can be reopened
+            rememberSuggestion(worldName, uid, result.text);
+        }
+        updateReopenButtons(worldName, uid);
+    }
+
     $modal.on('click', '.rpg-lb-btn-suggest-revision', async function (e) {
         e.preventDefault();
         e.stopPropagation();
 
         const $btn = $(this);
-        const $editor = $btn.closest('.rpg-lb-editor, .rpg-lb-entry');
-        const worldName = $btn.data('world');
-        const uid = Number($btn.data('uid'));
+        const $scope = revisionScopeFor($btn);
+        const worldName = String($btn.attr('data-world'));
+        const uid = Number($btn.attr('data-uid'));
+        const busyKey = `${worldName}\u0000${uid}`;
+        if (revisionBusy.has(busyKey)) return;
 
-        const $promptInput = $editor.find('.rpg-lb-update-prompt');
-        const $previewBox = $editor.find('.rpg-lb-revision-preview');
-        const $typeSelect = $editor.find('.rpg-lb-type-select');
-        const $formatSelect = $editor.find('.rpg-lb-format-select');
+        const params = readRevisionParams($scope, { promptText: '', loreType: 'NPC', format: 'Narrative' });
+        const originalBtnHtml = $btn.html();
+        revisionBusy.add(busyKey);
+        $btn.prop('disabled', true).html('<i class="fa-solid fa-spinner fa-spin"></i> Generating Revision...');
 
-        const promptText = $promptInput.val()?.trim();
-        const loreType = $typeSelect.val() || 'NPC';
-        const format = $formatSelect.val() || 'Narrative';
-
-        const data = await lorebookAPI.loadWorldData(worldName);
-        if (!data || !data.entries[uid]) {
-            alert('Failed to load entry details.');
-            return;
+        let suggestion = null;
+        try {
+            suggestion = await generateRevision(worldName, uid, params);
+        } catch (err) {
+            console.error('[Lore Library] AI revision failed:', err);
+            alert(`Error generating revision: ${err.message || err}`);
+        } finally {
+            revisionBusy.delete(busyKey);
+            $btn.prop('disabled', false).html(originalBtnHtml);
         }
 
-        const entry = data.entries[uid];
-        $previewBox.data('original-content', entry.content || '');
-
-        const originalBtnText = $btn.html();
-        $btn.prop('disabled', true).html('<i class="fa-solid fa-spinner fa-spin"></i> Generating Revision...');
-        $previewBox.val('Thinking with full chat context...');
-        
-        $editor.find('.rpg-lb-toggle-diff').prop('checked', false).trigger('change');
-
-        try {
-            const result = await lorebookAPI.suggestEntryRevision(promptText, entry, loreType, format);
-            $previewBox.val(result);
-        } catch (err) {
-            $previewBox.val(`[Error generating revision: ${err.message}]`);
-        } finally {
-            $btn.prop('disabled', false).html(originalBtnText);
+        if (typeof suggestion === 'string') {
+            rememberSuggestion(worldName, uid, suggestion);
+            updateReopenButtons(worldName, uid);
+            await showRevisionCompare(worldName, uid, suggestion, $scope, params);
         }
     });
 
-    $modal.on('change', '.rpg-lb-toggle-diff', function () {
-        const $editor = $(this).closest('.rpg-lb-editor, .rpg-lb-entry');
-        const showDiff = $(this).is(':checked');
-        const $previewBox = $editor.find('.rpg-lb-revision-preview');
-        const $diffView = $editor.find('.rpg-lb-revision-diff-view');
-
-        if (showDiff) {
-            const originalText = $previewBox.data('original-content') || '';
-            const revisedText = $previewBox.val() || '';
-            
-            $diffView.html(generateDiffHtml(originalText, revisedText));
-            
-            $previewBox.hide();
-            $diffView.show();
-        } else {
-            $previewBox.show();
-            $diffView.hide();
+    $modal.on('click', '.rpg-lb-btn-reopen-revision', async function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        const $btn = $(this);
+        const worldName = String($btn.attr('data-world'));
+        const uid = Number($btn.attr('data-uid'));
+        const suggestion = getSuggestion(worldName, uid);
+        if (suggestion === null) {
+            updateReopenButtons(worldName, uid);
+            return;
         }
+        const $scope = revisionScopeFor($btn);
+        const params = readRevisionParams($scope, { promptText: '', loreType: 'NPC', format: 'Narrative' });
+        await showRevisionCompare(worldName, uid, suggestion, $scope, params);
     });
 
     $(document).on('keydown.rpgLorebook', function (e) {
         if (e.key === 'Escape') {
             const modal = getLorebookModal();
             if (modal && modal.isOpen()) {
-                if (isAiPromptSettingsOpen()) {
+                if (isCompareDialogOpen()) {
+                    e.stopImmediatePropagation();
+                } else if (isAiPromptSettingsOpen()) {
                     closeAiPromptSettings(false);
                     e.stopImmediatePropagation();
                 } else if (isGlobalSettingsOpen()) {
@@ -1904,42 +2025,4 @@ function parseFieldValue(field, rawValue, $el) {
         return $el.is(':checkbox') ? $el.prop('checked') : Boolean(rawValue);
     }
     return rawValue;
-}
-
-function generateDiffHtml(oldStr, newStr) {
-    const escape = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const o = oldStr.split(/(\s+)/);
-    const n = newStr.split(/(\s+)/);
-    
-    const matrix = Array(o.length + 1).fill(null).map(() => Array(n.length + 1).fill(0));
-    for (let i = 1; i <= o.length; i++) {
-        for (let j = 1; j <= n.length; j++) {
-            if (o[i - 1] === n[j - 1]) {
-                matrix[i][j] = matrix[i - 1][j - 1] + 1;
-            } else {
-                matrix[i][j] = Math.max(matrix[i - 1][j], matrix[i][j - 1]);
-            }
-        }
-    }
-
-    let i = o.length, j = n.length;
-    const diff = [];
-    while (i > 0 || j > 0) {
-        if (i > 0 && j > 0 && o[i - 1] === n[j - 1]) {
-            diff.unshift({ type: 'same', val: o[i - 1] });
-            i--; j--;
-        } else if (j > 0 && (i === 0 || matrix[i][j - 1] >= matrix[i - 1][j])) {
-            diff.unshift({ type: 'add', val: n[j - 1] });
-            j--;
-        } else if (i > 0 && (j === 0 || matrix[i][j - 1] < matrix[i - 1][j])) {
-            diff.unshift({ type: 'del', val: o[i - 1] });
-            i--;
-        }
-    }
-
-    return diff.map(part => {
-        if (part.type === 'add') return `<span style="background: rgba(0, 255, 0, 0.2); color: #8f8;">${escape(part.val)}</span>`;
-        if (part.type === 'del') return `<span style="background: rgba(255, 0, 0, 0.2); color: #f88; text-decoration: line-through;">${escape(part.val)}</span>`;
-        return escape(part.val);
-    }).join('').replace(/\n/g, '<br>');
 }

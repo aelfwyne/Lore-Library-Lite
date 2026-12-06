@@ -17,6 +17,7 @@ import * as campaignManager from './campaignManager.js';
 import { getLorebookModal } from './lorebookModal.js';
 import { escapeHtml, getPositionBadgeText, estimateEntryTokens } from './utils.js';
 import { buildLoreTypeOptionsHtml, buildFormatOptionsHtml } from './aiPrompts.js';
+import { hasSuggestion } from './aiRevisionStore.js';
 
 const CAMPAIGN_ICONS = [
     'fa-dragon', 'fa-hat-wizard', 'fa-wand-sparkles', 'fa-shield-halved',
@@ -261,17 +262,11 @@ function buildEntryHtml(worldName, uid, entry) {
     body += `<textarea class="rpg-lb-textarea rpg-lb-update-prompt" data-world="${w}" data-uid="${uid}" rows="2" placeholder="e.g., Update this entry to reflect recent developments..."></textarea>`;
     body += `</div>`;
 
-    body += `<button type="button" class="rpg-lb-btn-suggest-revision" data-world="${w}" data-uid="${uid}" style="margin-bottom: 8px; width: 100%;"><i class="fa-solid fa-bolt"></i> Suggest Revision</button>`;
-
-    body += `<div class="rpg-lb-field-group">`;
-    body += `<div class="rpg-lb-field-label" style="display: flex; justify-content: space-between; align-items: center;">`;
-    body += `<span><i class="fa-solid fa-file-pen"></i> Revision Preview (Temporary)</span>`;
-    body += `<label class="rpg-lb-wi-checkbox" style="margin: 0;"><input type="checkbox" class="rpg-lb-toggle-diff"><span class="rpg-lb-check-box"><i class="fa-solid fa-check"></i></span> Show Diff</label>`;
-    body += `</div>`;
-    
-    body += `<textarea class="rpg-lb-textarea rpg-lb-revision-preview" rows="5" placeholder="AI generated revision will appear here..."></textarea>`;
-    body += `<div class="rpg-lb-revision-diff-view" style="display: none; min-height: 110px; padding: 8px; border: 1px solid var(--rpg-accent, #555); border-radius: 4px; background: rgba(0,0,0,0.2); font-family: monospace; font-size: 0.9em; overflow-y: auto; max-height: 250px;"></div>`;
-    body += `</div>`;
+    body += '<div class="rpg-lb-revision-actions">';
+    body += `<button type="button" class="rpg-lb-btn-suggest-revision" data-world="${w}" data-uid="${uid}"><i class="fa-solid fa-bolt"></i> Suggest Revision</button>`;
+    body += `<button type="button" class="rpg-lb-btn-reopen-revision" data-world="${w}" data-uid="${uid}" title="Open the last suggestion for this entry again" style="${hasSuggestion(worldName, uid) ? '' : 'display:none;'}"><i class="fa-solid fa-clock-rotate-left"></i> Reopen Last Suggestion</button>`;
+    body += '</div>';
+    body += '<div class="rpg-lb-revision-hint"><i class="fa-solid fa-code-compare"></i> The suggestion opens side by side with the current entry. Edit it, revert single changes, then Accept to save it into the entry or Reject to discard it.</div>';
 
     body += '</div></div>';
 

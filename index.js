@@ -85,6 +85,7 @@ function injectModalHTML() {
                 <textarea id="rpg-lb-popout-textarea" class="rpg-lb-textarea" style="flex: 1; resize: none; font-size: 1.05em; padding: 16px; line-height: 1.5; font-family: monospace;"></textarea>
             </div>
             <div class="rpg-lb-modal-footer" style="justify-content: flex-end; gap: 12px; padding: 12px 16px;">
+                <button id="rpg-lb-popout-compare" class="rpg-lb-btn-import" style="width: auto; margin-right: auto;" title="Compare your edits side by side with the entry as it was when you opened this editor"><i class="fa-solid fa-code-compare"></i> Compare Changes</button>
                 <button id="rpg-lb-popout-discard" class="rpg-lb-btn-import" style="width: auto;"><i class="fa-solid fa-trash-can"></i> Discard Changes</button>
                 <button id="rpg-lb-popout-save" class="rpg-lb-btn-new-book" style="width: auto; background: rgba(46, 204, 113, 0.2); border-color: #2ecc71; color: #fff;"><i class="fa-solid fa-floppy-disk"></i> Save & Close</button>
             </div>

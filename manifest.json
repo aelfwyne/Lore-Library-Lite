@@ -1,7 +1,7 @@
 {
   "display_name": "Lore Library & Campaign Manager",
   "loading_order": 10,
-  "version": "1.0.0",
+  "version": "3.3.1",
   "author": "Aelfwyne",
   "js": "index.js",
   "css": "style.css"

@@ -1520,3 +1520,223 @@
     .rpg-lb-gwi-checks { grid-template-columns: 1fr; }
     .rpg-lb-gwi-note { display: none; }
 }
+
+/* ─────────────────────────────────────────────────────────────────────────
+   AI Revision: buttons in the editor
+   ───────────────────────────────────────────────────────────────────────── */
+.rpg-lb-revision-actions {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+.rpg-lb-revision-actions .rpg-lb-btn-suggest-revision { flex: 1; }
+.rpg-lb-btn-reopen-revision {
+    background: rgba(0, 0, 0, 0.2);
+    border: 1px solid rgba(74, 123, 167, 0.25);
+    color: #aaa;
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 0.75em;
+    cursor: pointer;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.rpg-lb-btn-reopen-revision:hover { color: #fff; border-color: #4a7ba7; }
+.rpg-lb-revision-hint {
+    font-size: 0.7em;
+    color: #888;
+    line-height: 1.4;
+    margin-bottom: 4px;
+}
+.rpg-lb-revision-hint i { margin-right: 4px; }
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Two-pane compare window (isolated — src/lorebookDiffView.js)
+   Backported from Family Tracker's compare view.
+   ───────────────────────────────────────────────────────────────────────── */
+.rpg-lb-cmp-modal {
+    display: flex;
+    z-index: 200020;
+}
+.rpg-lb-cmp-content {
+    width: 96vw;
+    max-width: 96vw;
+    height: 92vh;
+    height: 92dvh;
+    max-height: 92dvh;
+}
+.rpg-lb-cmp-body {
+    overflow: hidden !important;
+    padding: 8px 10px;
+    gap: 6px;
+}
+.rpg-lb-cmp-head {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+}
+.rpg-lb-cmp-label {
+    font-size: 0.78em;
+    font-weight: 600;
+    color: #8fb8e0;
+}
+.rpg-lb-cmp-label-right { text-align: right; }
+.rpg-lb-cmp-nav {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+}
+.rpg-lb-cmp-navlabel {
+    font-size: 0.75em;
+    color: #999;
+    min-width: 8.5em;
+    text-align: center;
+}
+.rpg-lb-cmp-btn {
+    background: rgba(74, 123, 167, 0.15);
+    border: 1px solid rgba(74, 123, 167, 0.25);
+    color: #ccc;
+    border-radius: 4px;
+    padding: 2px 8px;
+    font-size: 0.72em;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+}
+.rpg-lb-cmp-btn:hover:not(:disabled) { background: rgba(74, 123, 167, 0.3); color: #fff; }
+.rpg-lb-cmp-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.rpg-lb-cmp-panes {
+    --rpg-lb-cmp-pad: 8px;
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 46px minmax(0, 1fr);
+}
+.rpg-lb-cmp-pane {
+    position: relative;
+    min-height: 0;
+    border: 1px solid rgba(74, 123, 167, 0.2);
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.25);
+    overflow: hidden;
+}
+.rpg-lb-cmp-left { overflow: auto; }
+
+.rpg-lb-cmp-gutter { position: relative; min-height: 0; overflow: hidden; }
+.rpg-lb-cmp-bands { width: 100%; height: 100%; display: block; }
+.rpg-lb-cmp-arrows { position: absolute; inset: 0; pointer-events: none; }
+.rpg-lb-cmp-arrow {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 20px;
+    height: 18px;
+    padding: 0;
+    line-height: 16px;
+    font-size: 12px;
+    text-align: center;
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    background: rgba(16, 22, 38, 0.9);
+    color: #ddd;
+    cursor: pointer;
+    pointer-events: auto;
+    opacity: 0.8;
+}
+.rpg-lb-cmp-arrow:hover:not(:disabled) { opacity: 1; border-color: #4a7ba7; color: #fff; }
+.rpg-lb-cmp-arrow:disabled { opacity: 0.3; cursor: not-allowed; }
+
+/* Both panes and the editable layer MUST lay text out identically. */
+.rpg-lb-cmp-lines, .rpg-lb-cmp-edit {
+    font-family: var(--monoFontFamily, monospace);
+    font-size: 0.82em;
+    line-height: 1.45;
+    tab-size: 4;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: normal;
+    font-variant-ligatures: none;
+    letter-spacing: normal;
+    color: #ddd;
+}
+.rpg-lb-cmp-lines {
+    position: relative;
+    padding: var(--rpg-lb-cmp-pad);
+    margin: 0;
+    box-sizing: border-box;
+}
+.rpg-lb-dl { min-height: 1.45em; }
+.rpg-lb-dl-chg { background: rgba(80, 140, 230, 0.22); }
+.rpg-lb-dl-del { background: rgba(230, 80, 80, 0.22); }
+.rpg-lb-dl-ins { background: rgba(80, 200, 110, 0.22); }
+.rpg-lb-dw { background: rgba(255, 200, 60, 0.38); border-radius: 2px; }
+
+.rpg-lb-cmp-backdrop {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    color: transparent;
+    pointer-events: none;
+    z-index: 0;
+}
+.rpg-lb-cmp-backdrop .rpg-lb-dw { color: transparent; }
+.rpg-lb-cmp-edit {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
+    padding: var(--rpg-lb-cmp-pad);
+    margin: 0;
+    border: none;
+    outline: none;
+    resize: none;
+    background: transparent !important;
+    z-index: 1;
+    overflow: auto;
+    caret-color: #fff;
+}
+.rpg-lb-cmp-edit::selection { background: rgba(74, 123, 167, 0.45); }
+
+.rpg-lb-band { stroke-width: 1; }
+.rpg-lb-band-replace { fill: rgba(80, 140, 230, 0.25); stroke: rgba(80, 140, 230, 0.7); }
+.rpg-lb-band-delete { fill: rgba(230, 80, 80, 0.25); stroke: rgba(230, 80, 80, 0.7); }
+.rpg-lb-band-insert { fill: rgba(80, 200, 110, 0.25); stroke: rgba(80, 200, 110, 0.7); }
+
+.rpg-lb-cmp-busy {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background: rgba(0, 0, 0, 0.45);
+    font-weight: bold;
+    color: #fff;
+    z-index: 5;
+    border-radius: 6px;
+}
+
+.rpg-lb-cmp-footer { gap: 12px; flex-wrap: wrap; }
+.rpg-lb-cmp-hint { color: #888; display: inline-flex; align-items: center; gap: 6px; }
+.rpg-lb-cmp-footer-btn { width: auto !important; padding: 6px 12px !important; }
+.rpg-lb-cmp-footer-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.rpg-lb-cmp-accept { background: rgba(46, 204, 113, 0.2) !important; border-color: #2ecc71 !important; color: #fff !important; }
+
+@media (max-width: 760px) {
+    .rpg-lb-cmp-panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+    .rpg-lb-cmp-gutter { display: none; }
+    .rpg-lb-cmp-head { grid-template-columns: 1fr; }
+    .rpg-lb-cmp-head .rpg-lb-cmp-label { display: none; }
+    .rpg-lb-cmp-hint { display: none; }
+    .rpg-lb-cmp-footer .rpg-lb-footer-right { width: 100%; justify-content: flex-end; }
+}
